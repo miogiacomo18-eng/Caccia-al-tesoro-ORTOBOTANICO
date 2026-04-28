@@ -1,0 +1,997 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Caccia al Tesoro – Orto Botanico di Padova</title>
+
+<!-- ============================================================
+  COME PERSONALIZZARE (leggi prima di modificare!)
+  ============================================================
+  1. TIMER           → GAME_DURATION_MINUTES (default: 75)
+  2. SQUADRE & PIN   → oggetto TEAMS
+  3. TAPPE           → array STAGES (titolo, descrizione, codice, whatsapp)
+  4. PERCORSI        → oggetto ROUTES
+                       ⚠️  L'ultima posizione di ogni percorso è SEMPRE
+                           l'indice della tappa finale comune (FINAL_STAGE_INDEX).
+                           Non modificare l'ultimo elemento di ogni route
+                           se vuoi mantenere la tappa finale condivisa.
+  5. TAPPA FINALE    → FINAL_STAGE_INDEX (indice in STAGES, default: 6)
+  6. Codici sblocco  → campo "code" dentro ogni oggetto di STAGES
+  7. WhatsApp        → campo "whatsapp" dentro ogni oggetto di STAGES
+============================================================ -->
+
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,700;0,900;1,700&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+
+<style>
+/* ── ROOT VARIABLES ── */
+:root {
+  --green-deep:  #162e22;
+  --green-mid:   #2d6a4f;
+  --green-light: #52b788;
+  --green-pale:  #95d5b2;
+  --gold:        #d4a017;
+  --gold-light:  #f0c84a;
+  --cream:       #f5f0e8;
+  --cream-dark:  #e4dcd0;
+  --text:        #1a1a1a;
+  --text-muted:  #5c5c5c;
+  --error:       #c0392b;
+  --success:     #1e8449;
+  --radius:      16px;
+  --shadow:      0 4px 24px rgba(0,0,0,0.13);
+  --shadow-lg:   0 8px 40px rgba(0,0,0,0.20);
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { font-size: 16px; scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+
+body {
+  font-family: 'DM Sans', sans-serif;
+  background: var(--green-deep);
+  color: var(--text);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow-x: hidden;
+}
+
+/* Texture di sfondo */
+body::before {
+  content: '';
+  position: fixed; inset: 0; z-index: 0;
+  background:
+    radial-gradient(ellipse 60% 50% at 15% 10%, rgba(82,183,136,0.18) 0%, transparent 70%),
+    radial-gradient(ellipse 50% 60% at 85% 90%, rgba(212,160,23,0.12) 0%, transparent 70%),
+    repeating-linear-gradient(
+      135deg, transparent, transparent 48px,
+      rgba(255,255,255,0.018) 48px, rgba(255,255,255,0.018) 49px
+    );
+  pointer-events: none;
+}
+
+/* ── APP WRAPPER ── */
+#app {
+  position: relative; z-index: 1;
+  width: 100%; max-width: 480px;
+  min-height: 100vh;
+  display: flex; flex-direction: column;
+}
+
+/* ══════════════════════════════════════
+   STICKY HEADER
+══════════════════════════════════════ */
+#game-header {
+  display: none;
+  position: sticky; top: 0; z-index: 100;
+  background: rgba(22,46,34,0.97);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(82,183,136,0.22);
+  padding: 11px 20px 8px;
+  flex-direction: column; gap: 7px;
+}
+#game-header.visible { display: flex; }
+
+.hdr-row {
+  display: flex; align-items: center; justify-content: space-between;
+}
+#squad-label {
+  font-size: 0.75rem; font-weight: 600;
+  color: var(--green-pale);
+  text-transform: uppercase; letter-spacing: 0.09em;
+}
+#timer-display {
+  font-family: 'Playfair Display', serif;
+  font-size: 1.55rem; font-weight: 700;
+  color: var(--gold-light);
+  letter-spacing: 0.05em;
+  transition: color 0.3s;
+}
+#timer-display.warning { color: #e08c39; }
+#timer-display.danger  { color: #e04848; animation: blink 1s ease infinite; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.5} }
+
+.prog-track {
+  height: 5px; background: rgba(255,255,255,0.09);
+  border-radius: 99px; overflow: hidden;
+}
+.prog-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--green-light), var(--gold));
+  border-radius: 99px;
+  transition: width 0.55s cubic-bezier(.4,0,.2,1);
+}
+.prog-label {
+  font-size: 0.72rem; color: rgba(255,255,255,0.45);
+  text-align: right;
+}
+
+/* ══════════════════════════════════════
+   SCREENS
+══════════════════════════════════════ */
+.screen {
+  display: none; flex: 1;
+  flex-direction: column;
+  padding: 28px 20px 44px;
+  position: relative; overflow: hidden;
+}
+.screen.active { display: flex; }
+
+/* ══════════════════════════════════════
+   LOGIN
+══════════════════════════════════════ */
+#screen-login {
+  justify-content: center;
+  min-height: 100vh;
+}
+
+.logo-area { text-align: center; margin-bottom: 30px; }
+
+.logo-icon {
+  font-size: 68px; display: block; margin-bottom: 10px;
+  filter: drop-shadow(0 6px 16px rgba(82,183,136,0.45));
+  animation: float 4s ease-in-out infinite;
+}
+@keyframes float {
+  0%,100%{ transform: translateY(0) rotate(-4deg); }
+  50%    { transform: translateY(-12px) rotate(4deg); }
+}
+.logo-title {
+  font-family: 'Playfair Display', serif;
+  font-size: 2rem; font-weight: 900;
+  color: var(--cream); line-height: 1.12;
+}
+.logo-sub {
+  font-size: 0.78rem; color: var(--green-light);
+  margin-top: 6px; letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* Card */
+.card {
+  background: var(--cream);
+  border-radius: var(--radius);
+  padding: 26px 22px;
+  box-shadow: var(--shadow-lg);
+  position: relative; overflow: hidden;
+}
+.card::before {
+  content: '';
+  position: absolute; top: 0; left: 0; right: 0; height: 4px;
+  background: linear-gradient(90deg, var(--green-light), var(--gold));
+}
+.card-title {
+  font-family: 'Playfair Display', serif;
+  font-size: 1.2rem; font-weight: 700;
+  color: var(--green-deep); margin-bottom: 18px;
+}
+
+/* Form */
+.field { margin-bottom: 14px; }
+.field label {
+  display: block; font-size: 0.78rem; font-weight: 600;
+  color: var(--text-muted); text-transform: uppercase;
+  letter-spacing: 0.07em; margin-bottom: 6px;
+}
+.field input {
+  width: 100%; padding: 13px 15px;
+  border: 2px solid var(--cream-dark);
+  border-radius: 10px;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 1.05rem; color: var(--text);
+  background: #fff; outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+  -webkit-appearance: none;
+}
+.field input:focus {
+  border-color: var(--green-mid);
+  box-shadow: 0 0 0 3px rgba(45,106,79,0.14);
+}
+.field input.err { border-color: var(--error); }
+
+/* ══════════════════════════════════════
+   BUTTONS
+══════════════════════════════════════ */
+.btn {
+  display: inline-flex; align-items: center;
+  justify-content: center; gap: 8px;
+  padding: 14px 20px;
+  border: none; border-radius: 12px;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 1rem; font-weight: 600;
+  cursor: pointer; text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  position: relative; overflow: hidden;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  width: 100%;
+}
+.btn:active { transform: scale(0.97); }
+.btn:disabled { opacity: 0.42; pointer-events: none; }
+
+.btn-primary {
+  background: linear-gradient(135deg, var(--green-mid), var(--green-deep));
+  color: #fff;
+  box-shadow: 0 4px 18px rgba(45,106,79,0.38);
+}
+.btn-primary:hover { transform: translateY(-1px); box-shadow: 0 6px 22px rgba(45,106,79,0.48); }
+
+.btn-wa {
+  background: linear-gradient(135deg, #25d366, #128c45);
+  color: #fff;
+  box-shadow: 0 4px 16px rgba(18,140,69,0.38);
+  font-size: 0.95rem;
+}
+.btn-wa:hover { transform: translateY(-1px); }
+
+.btn-unlock {
+  background: linear-gradient(135deg, var(--gold), #9e7210);
+  color: #fff;
+  box-shadow: 0 4px 18px rgba(212,160,23,0.42);
+}
+.btn-unlock:hover { transform: translateY(-1px); }
+
+.btn-ghost {
+  background: transparent; color: rgba(255,255,255,0.38);
+  font-size: 0.76rem; font-weight: 500;
+  width: auto; padding: 8px 14px;
+}
+.btn-ghost:hover { color: rgba(255,255,255,0.7); }
+
+/* ══════════════════════════════════════
+   MESSAGES
+══════════════════════════════════════ */
+.msg {
+  padding: 11px 14px; border-radius: 9px;
+  font-size: 0.87rem; font-weight: 500;
+  display: none; animation: fadeUp 0.22s ease;
+}
+.msg.show { display: block; }
+.msg.error   { background: #fde8e8; color: #8b1a1a; border-left: 3px solid var(--error); }
+.msg.success { background: #e6f4ec; color: #145a32; border-left: 3px solid var(--success); }
+@keyframes fadeUp { from{opacity:0;transform:translateY(5px)} to{opacity:1;transform:translateY(0)} }
+
+/* ══════════════════════════════════════
+   GAME SCREEN
+══════════════════════════════════════ */
+#screen-game { gap: 16px; }
+
+/* Stage badge */
+.stage-badge { display: flex; align-items: center; gap: 12px; }
+.stage-num {
+  flex-shrink: 0;
+  width: 58px; height: 58px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--green-light), var(--green-mid));
+  color: #fff;
+  font-family: 'Playfair Display', serif;
+  font-size: 2rem; font-weight: 900;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 4px 16px rgba(82,183,136,0.42);
+  position: relative;
+}
+
+/* Stellina sulla tappa finale */
+.stage-num.is-final::after {
+  content: '★';
+  position: absolute;
+  top: -6px; right: -6px;
+  font-size: 0.82rem;
+  background: var(--gold);
+  color: #fff;
+  border-radius: 50%;
+  width: 20px; height: 20px;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.25);
+}
+
+.stage-meta-label {
+  font-size: 0.72rem; font-weight: 600;
+  color: rgba(255,255,255,0.45);
+  text-transform: uppercase; letter-spacing: 0.1em;
+}
+.stage-title-display {
+  font-family: 'Playfair Display', serif;
+  font-size: 1.3rem; font-weight: 700;
+  color: var(--cream); margin-top: 3px; line-height: 1.2;
+}
+
+/* Pill "tappa finale" */
+.final-pill {
+  display: none;
+  align-self: flex-start;
+  background: linear-gradient(135deg, var(--gold), #a07000);
+  color: #fff;
+  font-size: 0.72rem; font-weight: 700;
+  letter-spacing: 0.1em; text-transform: uppercase;
+  padding: 5px 13px; border-radius: 99px;
+  box-shadow: 0 2px 10px rgba(212,160,23,0.45);
+  animation: popIn 0.35s cubic-bezier(.34,1.56,.64,1);
+}
+.final-pill.show { display: inline-flex; align-items: center; gap: 6px; }
+@keyframes popIn { from{transform:scale(0.5);opacity:0} to{transform:scale(1);opacity:1} }
+
+/* Description card */
+.stage-card {
+  background: var(--cream);
+  border-radius: var(--radius);
+  padding: 20px 18px;
+  box-shadow: var(--shadow);
+  position: relative; overflow: hidden;
+}
+.stage-card::before {
+  content: '';
+  position: absolute; top: 0; left: 0; right: 0; height: 4px;
+  background: linear-gradient(90deg, var(--gold), var(--gold-light));
+}
+.stage-card.is-final::before {
+  background: linear-gradient(90deg, var(--gold-light), var(--gold), var(--gold-light));
+  background-size: 200% 100%;
+  animation: shimmer 2.5s linear infinite;
+}
+@keyframes shimmer { 0%{background-position:200% 0} 100%{background-position:-200% 0} }
+
+.stage-desc {
+  font-size: 0.97rem; color: var(--text);
+  line-height: 1.68;
+}
+
+/* Unlock section */
+.unlock-section {
+  background: rgba(255,255,255,0.05);
+  border: 1px solid rgba(82,183,136,0.2);
+  border-radius: var(--radius);
+  padding: 18px;
+  display: flex; flex-direction: column; gap: 11px;
+}
+.unlock-label {
+  font-size: 0.78rem; font-weight: 600;
+  color: rgba(255,255,255,0.5);
+  text-transform: uppercase; letter-spacing: 0.09em;
+}
+.code-input {
+  width: 100%; padding: 13px 15px;
+  border: 2px solid rgba(255,255,255,0.12);
+  border-radius: 10px;
+  background: rgba(255,255,255,0.06);
+  color: var(--cream);
+  font-family: 'DM Sans', sans-serif;
+  font-size: 1.1rem; font-weight: 600;
+  letter-spacing: 0.13em; text-transform: uppercase;
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+  -webkit-appearance: none;
+}
+.code-input::placeholder { color: rgba(255,255,255,0.22); font-weight: 400; letter-spacing: 0; }
+.code-input:focus {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px rgba(212,160,23,0.18);
+}
+.code-input.shake {
+  animation: shake 0.38s ease;
+  border-color: var(--error);
+}
+@keyframes shake {
+  0%,100%{transform:translateX(0)}
+  20%{transform:translateX(-7px)} 40%{transform:translateX(7px)}
+  60%{transform:translateX(-4px)} 80%{transform:translateX(4px)}
+}
+
+/* ══════════════════════════════════════
+   FINAL SCREEN
+══════════════════════════════════════ */
+#screen-final {
+  justify-content: center; align-items: center;
+  text-align: center; min-height: 80vh; gap: 18px;
+}
+.final-icon {
+  font-size: 84px;
+  filter: drop-shadow(0 8px 24px rgba(212,160,23,0.55));
+  animation: popBounce 0.7s cubic-bezier(.34,1.56,.64,1);
+}
+@keyframes popBounce {
+  from{transform:scale(0) rotate(-15deg);opacity:0}
+  to{transform:scale(1) rotate(0);opacity:1}
+}
+.final-h { font-family:'Playfair Display',serif; font-size:2.3rem; font-weight:900; color:var(--gold-light); line-height:1.1; }
+.final-sub { font-size:1rem; color:rgba(255,255,255,0.68); max-width:300px; line-height:1.55; }
+.final-time {
+  background: rgba(212,160,23,0.13);
+  border: 1px solid rgba(212,160,23,0.32);
+  border-radius: 12px; padding: 13px 22px;
+  color: var(--gold-light); font-size: 1rem; font-weight: 600;
+}
+
+/* ══════════════════════════════════════
+   EXPIRED SCREEN
+══════════════════════════════════════ */
+#screen-expired {
+  justify-content: center; align-items: center;
+  text-align: center; min-height: 80vh; gap: 16px;
+}
+.exp-icon { font-size: 76px; }
+.exp-h { font-family:'Playfair Display',serif; font-size:2rem; font-weight:900; color:#e04848; }
+.exp-sub { font-size:0.97rem; color:rgba(255,255,255,0.58); max-width:300px; line-height:1.5; }
+
+/* ══════════════════════════════════════
+   FOOTER
+══════════════════════════════════════ */
+.footer-actions {
+  margin-top: auto;
+  padding: 14px 20px 24px;
+  display: flex; justify-content: center;
+  position: relative; z-index: 1;
+}
+
+/* ══════════════════════════════════════
+   CONFETTI
+══════════════════════════════════════ */
+.confetti-bit {
+  position: fixed; pointer-events: none; z-index: 9999;
+  animation: fall linear forwards;
+}
+@keyframes fall {
+  0%  { transform: translateY(-20px) rotate(0deg); opacity: 1; }
+  100%{ transform: translateY(105vh) rotate(720deg); opacity: 0; }
+}
+
+.mt-14 { margin-top: 14px; }
+
+@media (min-width: 480px) {
+  #app {
+    border-left:  1px solid rgba(255,255,255,0.04);
+    border-right: 1px solid rgba(255,255,255,0.04);
+  }
+}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ── STICKY HEADER ── -->
+  <header id="game-header" role="banner">
+    <div class="hdr-row">
+      <span id="squad-label">Squadra —</span>
+      <span id="timer-display" aria-label="Tempo rimanente">--:--</span>
+    </div>
+    <div class="prog-track">
+      <div class="prog-fill" id="prog-fill" style="width:0%"></div>
+    </div>
+    <div class="prog-label" id="prog-label">Tappa 0 di 7</div>
+  </header>
+
+  <!-- ════════════ LOGIN ════════════ -->
+  <main id="screen-login" class="screen active" role="main" aria-label="Accesso squadra">
+
+    <div class="logo-area">
+      <span class="logo-icon" aria-hidden="true">🌱</span>
+      <h1 class="logo-title">Caccia al Tesoro</h1>
+      <p class="logo-sub">Orto Botanico di Padova</p>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">Accedi alla tua squadra</h2>
+
+      <div class="field">
+        <label for="inp-team">Numero Squadra</label>
+        <input id="inp-team" type="number" min="1" max="6"
+               placeholder="Es. 3" inputmode="numeric" autocomplete="off" />
+      </div>
+
+      <div class="field">
+        <label for="inp-pin">PIN Squadra</label>
+        <input id="inp-pin" type="password" placeholder="Inserisci il PIN"
+               inputmode="numeric" autocomplete="off" maxlength="8" />
+      </div>
+
+      <div class="msg error" id="login-err" role="alert" aria-live="polite"></div>
+
+      <button class="btn btn-primary mt-14" id="btn-login" type="button">
+        🚀 Inizia la caccia
+      </button>
+    </div>
+
+  </main>
+
+  <!-- ════════════ GAME ════════════ -->
+  <section id="screen-game" class="screen" role="main" aria-label="Tappa corrente">
+
+    <div class="stage-badge">
+      <div class="stage-num" id="stage-num" aria-label="Numero tappa">1</div>
+      <div>
+        <div class="stage-meta-label">Tappa corrente</div>
+        <div class="stage-title-display" id="stage-title">—</div>
+      </div>
+    </div>
+
+    <!-- Pill tappa finale comune (visibile solo all'ultima tappa) -->
+    <div class="final-pill" id="final-pill" aria-live="polite">
+      ★ Tappa finale — Tutte le squadre convergono qui!
+    </div>
+
+    <div class="stage-card" id="stage-card">
+      <p class="stage-desc" id="stage-desc">—</p>
+    </div>
+
+    <a class="btn btn-wa" id="btn-wa" href="#"
+       target="_blank" rel="noopener noreferrer"
+       role="button" aria-label="Contatta l'animatore via WhatsApp">
+      📲 Contatta l'animatore
+    </a>
+
+    <div class="unlock-section">
+      <div class="unlock-label">🔑 Codice sblocco ricevuto dall'animatore</div>
+      <input class="code-input" id="inp-code" type="text"
+             placeholder="Inserisci il codice..."
+             autocomplete="off" autocorrect="off" spellcheck="false"
+             aria-label="Campo codice sblocco" maxlength="12" />
+      <button class="btn btn-unlock" id="btn-unlock" type="button">
+        ✅ Sblocca tappa successiva
+      </button>
+      <div class="msg error"   id="code-err" role="alert"  aria-live="polite"></div>
+      <div class="msg success" id="code-ok"  role="status" aria-live="polite"></div>
+    </div>
+
+  </section>
+
+  <!-- ════════════ FINAL ════════════ -->
+  <section id="screen-final" class="screen" role="main" aria-label="Gioco completato">
+    <span class="final-icon" aria-hidden="true">🏆</span>
+    <h2 class="final-h">Missione compiuta!</h2>
+    <p class="final-sub">Avete completato tutte le tappe della caccia al tesoro. Siete stati straordinari!</p>
+    <div class="final-time" id="final-time">Tempo impiegato: —</div>
+  </section>
+
+  <!-- ════════════ EXPIRED ════════════ -->
+  <section id="screen-expired" class="screen" role="main" aria-label="Tempo scaduto">
+    <span class="exp-icon" aria-hidden="true">⏰</span>
+    <h2 class="exp-h">Tempo scaduto!</h2>
+    <p class="exp-sub">Il tempo è finito. Raggiungete il punto di ritrovo per il riepilogo finale con gli animatori.</p>
+  </section>
+
+  <!-- ── FOOTER reset animatori ── -->
+  <footer class="footer-actions">
+    <button class="btn btn-ghost" id="btn-reset" type="button"
+            aria-label="Reimposta gioco (solo animatori)">
+      ↺ Reset gioco
+    </button>
+  </footer>
+
+</div>
+
+<script>
+/* ══════════════════════════════════════════════════════════
+   ██████╗  ██████╗ ███╗   ██╗███████╗██╗ ██████╗
+   Modifica SOLO questo blocco per personalizzare il gioco.
+══════════════════════════════════════════════════════════ */
+
+// ── 1. DURATA TOTALE (minuti) ────────────────────────────
+const GAME_DURATION_MINUTES = 75;
+
+// ── 2. INDICE DELLA TAPPA FINALE COMUNE (0-based) ───────
+//    Questa tappa sarà SEMPRE l'ultima per TUTTE le squadre.
+//    Default = 6 → settima voce nell'array STAGES.
+const FINAL_STAGE_INDEX = 10;
+
+// ── 3. SQUADRE: numero → PIN ─────────────────────────────
+const TEAMS = {
+  1: '1111',
+  2: '2222',
+  3: '3333',
+  4: '4444',
+  5: '5555',
+  6: '6666',
+};
+
+// ── 4. TAPPE ─────────────────────────────────────────────
+//    id:          numero visivo (1-based, per gli animatori)
+//    title:       titolo della tappa
+//    description: consegna da svolgere
+//    code:        codice di sblocco (case-insensitive)
+//    whatsapp:    numero dell'animatore di quella tappa
+//                 (formato internazionale, senza + o spazi)
+const STAGES = [
+  // ── indice 0
+  { id:1, title:'Il Giardino delle Palme',
+    description:'Trovate la palma più alta dell\'Orto Botanico. È una delle piante più antiche del giardino e porta un nome legato alla storia veneziana. Osservate attentamente la sua targa e cercate l\'anno di impianto. Comunicatelo all\'animatore per ricevere il codice.',
+    code:'PALMA1', whatsapp:'3393743653' },
+  // ── indice 1
+  { id:2, title:'Oltre le mura',
+    description:'Oltre agli alberi, qui si trovano anche diverse statue. Trovane una circondata da 4 busti. Fotografatela e mostratela all\'animatore.',
+    code:'STATUA2', whatsapp:'3393743653' },
+  // ── indice 2
+  { id:3, title:'La Vasca delle Ninfee',
+    description:'Raggiungete una delle tante vasche in cui ci sono delle ninfee. Contate i petali. Sono sempre più di 20? Comunicatelo all\'animatore.',
+    code:'NINFEA3', whatsapp:'3393743653' },
+  // ── indice 3
+  { id:4, title:'L\'Albero del Veleno',
+    description:'Con quale simbolo vengono indicate le piante più velenose di tutto l\'Orto Botanico? Dillo all\'animatore.',
+    code:'VELENO4', whatsapp:'3393743653' },
+  // ── indice 4
+  { id:5, title:'Le Serre dell\'Ottocento',
+    description:'Entrate nella serra ottocentesca e cercate la stanza più calda (attenti a non svenire) :). Mandate una foto della stanza all\'animatore.',
+    code:'CHECALDO5', whatsapp:'3393743653' },
+  // ── indice 5
+  { id:6, title:'L\'Albero Antico',
+    description:'Vicino all\'ingresso principale si trova l\'albero più antico del parco, nonché anche uno dei più belli e famosi. Come si chiama? Dillo al tuo animatore.',
+    code:'ANTICO6', whatsapp:'3393743653' },
+
+  // ══ BLOCCO SERRA DELLA BIODIVERSITÀ (indici 6-7-8) ══
+  //    Sempre consecutivi → ingresso unico nella serra.
+  // ── indice 6
+  { id:7, title:'Serra della Biodiversità – Le Foglie Giganti',
+    description:'🌿 Siete dentro alla Serra della Biodiversità! Qui si trovano alcune tra le foglie più grandi e alte del mondo. Da dove vengono queste piante? Comunicate la risposta all\'animatore.',
+    code:'MADAGASCAR7', whatsapp:'3393743653' },
+  // ── indice 7
+  { id:8, title:'Serra della Biodiversità – Il Casco Nascosto',
+    description:'🍌 Siete ancora dentro alla Serra della Biodiversità! Tra i rami degli alberi è nascosto un casco di banane. Riuscite a trovarlo? Mandate una foto all\'animatore!',
+    code:'BANANE8', whatsapp:'3393743653' },
+  // ── indice 8
+  { id:9, title:'Serra della Biodiversità – Le Piante Difensive',
+    description:'🌵 Ultima tappa nella Serra della Biodiversità! Ci sono delle piante che usano le foglie per difendersi. Di che bioma si tratta? Mandate una foto della stanza all\'animatore!',
+    code:'DIFESA9', whatsapp:'3393743653' },
+
+  // ── indice 9
+  { id:10, title:'Il Giardino della Grande Serra',
+    description:'⛪ Dal giardino della grande serra si intravede in lontananza una chiesa. Sai di quale si tratta? Comunica il nome all\'animatore.',
+    code:'CHIESA10', whatsapp:'3393743653' },
+
+  // ── indice 10 — TAPPA FINALE COMUNE (= FINAL_STAGE_INDEX)
+  { id:11, title:'Il Portale della Vittoria',
+    description:'🌟 TAPPA FINALE — ci siete quasi! Ora dovete cercare una delle tante targhette o cartelli che dicono quando è stato fondato l\'Orto Botanico. Manda la foto con l\'anno corretto all\'animatore.',
+    code:'ISSIMIPRIMASUPERIORE', whatsapp:'3393743653' },
+];
+
+// ── 5. PERCORSI PER SQUADRA
+//    ⚠️ Indici 6-7-8 SEMPRE consecutivi → una sola entrata nella serra.
+//    Percorsi (T=tappa, [B]=blocco biodiversità 6-7-8):
+//    Squadra 1: T1→T2→T3→T10→T4→T5→T6→[B]→Finale
+//    Squadra 2: [B]→T3→T4→T5→T10→T6→T1→T2→Finale
+//    Squadra 3: T5→T6→T1→[B]→T2→T3→T4→T10→Finale
+//    Squadra 4: T10→T2→T1→T4→[B]→T3→T6→T5→Finale
+//    Squadra 5: T6→T5→[B]→T4→T3→T10→T2→T1→Finale
+//    Squadra 6: T4→T2→T5→T10→T1→T6→[B]→T3→Finale
+const ROUTES = {
+  1: [0, 1, 2, 9, 3, 4, 5, 6, 7, 8, FINAL_STAGE_INDEX],
+  2: [6, 7, 8, 2, 3, 4, 9, 5, 0, 1, FINAL_STAGE_INDEX],
+  3: [4, 5, 0, 6, 7, 8, 1, 2, 3, 9, FINAL_STAGE_INDEX],
+  4: [9, 1, 0, 3, 6, 7, 8, 2, 5, 4, FINAL_STAGE_INDEX],
+  5: [5, 4, 6, 7, 8, 3, 2, 9, 1, 0, FINAL_STAGE_INDEX],
+  6: [3, 1, 4, 9, 0, 5, 6, 7, 8, 2, FINAL_STAGE_INDEX],
+};
+
+/* ══════════════════════════════════════════════════════════
+   STORAGE
+══════════════════════════════════════════════════════════ */
+const PFX = 'cact_v2_';
+let _mem = {};
+const S = {
+  get: k     => { try { return localStorage.getItem(PFX+k); }  catch(_){ return _mem[k]??null; } },
+  set: (k,v) => { try { localStorage.setItem(PFX+k, v); }      catch(_){ _mem[k]=v; } },
+  del: k     => { try { localStorage.removeItem(PFX+k); }      catch(_){ delete _mem[k]; } },
+};
+
+/* ══════════════════════════════════════════════════════════
+   STATO
+══════════════════════════════════════════════════════════ */
+let state = {
+  teamNum:      null,
+  currentStep:  0,
+  finished:     false,
+  endTime:      null,
+  finishedTime: null,
+};
+
+function saveState() {
+  S.set('team',  state.teamNum);
+  S.set('step',  state.currentStep);
+  S.set('done',  state.finished ? '1' : '0');
+  S.set('endT',  state.endTime);
+  S.set('finT',  state.finishedTime ?? '');
+}
+function loadState() {
+  const t = S.get('team');
+  if (!t) return false;
+  state.teamNum      = parseInt(t, 10);
+  state.currentStep  = parseInt(S.get('step') || '0', 10);
+  state.finished     = S.get('done') === '1';
+  state.endTime      = parseInt(S.get('endT') || '0', 10);
+  state.finishedTime = parseInt(S.get('finT') || '0', 10) || null;
+  return true;
+}
+function clearState() {
+  ['team','step','done','endT','finT'].forEach(k => S.del(k));
+  state = { teamNum: null, currentStep: 0, finished: false, endTime: null, finishedTime: null };
+}
+
+/* ══════════════════════════════════════════════════════════
+   DOM
+══════════════════════════════════════════════════════════ */
+const $ = id => document.getElementById(id);
+
+function showScreen(name) {
+  ['login','game','final','expired'].forEach(s =>
+    $('screen-'+s).classList.toggle('active', s === name)
+  );
+  $('game-header').classList.toggle('visible',
+    name === 'game' || name === 'final' || name === 'expired'
+  );
+}
+function showMsg(id, text, type) {
+  const el = $(id);
+  el.textContent = text;
+  el.className = 'msg ' + type + ' show';
+}
+function hideMsg(id) { $(id).classList.remove('show'); }
+
+/* ══════════════════════════════════════════════════════════
+   TIMER
+══════════════════════════════════════════════════════════ */
+let timerTick = null;
+
+function startTimer() {
+  if (!state.endTime) {
+    state.endTime = Date.now() + GAME_DURATION_MINUTES * 60_000;
+    saveState();
+  }
+  tick();
+  timerTick = setInterval(tick, 1000);
+}
+
+function tick() {
+  if (state.finished) { clearInterval(timerTick); return; }
+  const rem    = state.endTime - Date.now();
+  const disp   = $('timer-display');
+  const totSec = GAME_DURATION_MINUTES * 60;
+
+  if (rem <= 0) {
+    clearInterval(timerTick);
+    disp.textContent = '00:00';
+    showScreen('expired');
+    return;
+  }
+
+  const remSec = Math.ceil(rem / 1000);
+  const m = Math.floor(remSec / 60);
+  const s = remSec % 60;
+  disp.textContent = String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+  disp.classList.toggle('warning', remSec < totSec * 0.33 && remSec >= totSec * 0.15);
+  disp.classList.toggle('danger',  remSec < totSec * 0.15);
+}
+
+/* ══════════════════════════════════════════════════════════
+   PROGRESS
+══════════════════════════════════════════════════════════ */
+function updateProgress() {
+  const route = ROUTES[state.teamNum];
+  const total = route ? route.length : 11;
+  const step  = state.currentStep;
+  $('prog-fill').style.width  = ((step / total) * 100) + '%';
+  $('prog-label').textContent = 'Tappa ' + (step + 1) + ' di ' + total;
+  $('squad-label').textContent= 'Squadra ' + state.teamNum;
+}
+
+/* ══════════════════════════════════════════════════════════
+   RENDER STAGE
+══════════════════════════════════════════════════════════ */
+function renderStage() {
+  const route    = ROUTES[state.teamNum];
+  const stageIdx = route[state.currentStep];
+  const stage    = STAGES[stageIdx];
+  const stepNum  = state.currentStep + 1;
+  const isFinal  = stageIdx === FINAL_STAGE_INDEX;
+
+  $('stage-num').textContent        = stepNum;
+  $('stage-title').textContent      = stage.title;
+  $('stage-desc').textContent       = stage.description;
+  $('stage-num').classList.toggle('is-final', isFinal);
+  $('stage-card').classList.toggle('is-final', isFinal);
+  $('final-pill').classList.toggle('show', isFinal);
+
+  // Testo pulsante sblocco
+  $('btn-unlock').textContent = isFinal
+    ? '🏁 Completa la caccia al tesoro!'
+    : '✅ Sblocca tappa successiva';
+
+  // WhatsApp con messaggio precompilato
+  const waMsg = encodeURIComponent(
+    `Ciao! Siamo la Squadra ${state.teamNum}, siamo alla tappa ${stepNum} – "${stage.title}" e pensiamo che la soluzione sia...`
+  );
+  $('btn-wa').href = `https://wa.me/${stage.whatsapp}?text=${waMsg}`;
+
+  $('inp-code').value = '';
+  hideMsg('code-err');
+  hideMsg('code-ok');
+  updateProgress();
+}
+
+/* ══════════════════════════════════════════════════════════
+   LOGIN
+══════════════════════════════════════════════════════════ */
+function handleLogin() {
+  const tVal = $('inp-team').value.trim();
+  const pVal = $('inp-pin').value.trim();
+  hideMsg('login-err');
+
+  const tNum = parseInt(tVal, 10);
+  if (!tVal || isNaN(tNum) || !TEAMS[tNum]) {
+    $('inp-team').classList.add('err');
+    showMsg('login-err', `Numero squadra non valido. Scegli tra 1 e ${Object.keys(TEAMS).length}.`, 'error');
+    return;
+  }
+  $('inp-team').classList.remove('err');
+
+  if (String(pVal) !== String(TEAMS[tNum])) {
+    $('inp-pin').classList.add('err');
+    showMsg('login-err', 'PIN non corretto. Chiedi il PIN al tuo animatore.', 'error');
+    return;
+  }
+  $('inp-pin').classList.remove('err');
+
+  state.teamNum      = tNum;
+  state.currentStep  = 0;
+  state.finished     = false;
+  state.endTime      = null;
+  state.finishedTime = null;
+  saveState();
+  enterGame();
+}
+
+/* ══════════════════════════════════════════════════════════
+   ENTER GAME
+══════════════════════════════════════════════════════════ */
+function enterGame() {
+  if (state.finished) { showFinal(); return; }
+  if (state.endTime && Date.now() > state.endTime) {
+    showScreen('expired'); return;
+  }
+  renderStage();
+  showScreen('game');
+  startTimer();
+}
+
+/* ══════════════════════════════════════════════════════════
+   UNLOCK
+══════════════════════════════════════════════════════════ */
+function handleUnlock() {
+  const entered  = $('inp-code').value.trim().toUpperCase();
+  const route    = ROUTES[state.teamNum];
+  const stageIdx = route[state.currentStep];
+  const correct  = STAGES[stageIdx].code.toUpperCase();
+
+  if (!entered) {
+    showMsg('code-err', 'Inserisci il codice prima di procedere.', 'error');
+    return;
+  }
+
+  if (entered !== correct) {
+    $('inp-code').classList.add('shake');
+    setTimeout(() => $('inp-code').classList.remove('shake'), 400);
+    showMsg('code-err', '❌ Codice non valido — riprova!', 'error');
+    hideMsg('code-ok');
+    return;
+  }
+
+  hideMsg('code-err');
+  showMsg('code-ok', '✅ Codice corretto! Ottimo lavoro!', 'success');
+
+  setTimeout(() => {
+    const nextStep = state.currentStep + 1;
+    if (nextStep >= route.length) {
+      state.finished     = true;
+      state.finishedTime = Date.now();
+      saveState();
+      clearInterval(timerTick);
+      showFinal();
+    } else {
+      state.currentStep = nextStep;
+      saveState();
+      renderStage();
+    }
+  }, 1300);
+}
+
+/* ══════════════════════════════════════════════════════════
+   FINAL
+══════════════════════════════════════════════════════════ */
+function showFinal() {
+  showScreen('final');
+  clearInterval(timerTick);
+
+  if (state.finishedTime && state.endTime) {
+    const started = state.endTime - GAME_DURATION_MINUTES * 60_000;
+    const elapsed = state.finishedTime - started;
+    const em = Math.floor(elapsed / 60_000);
+    const es = Math.floor((elapsed % 60_000) / 1000);
+    $('final-time').textContent = `⏱ Tempo impiegato: ${em}m ${es}s`;
+  }
+
+  $('prog-fill').style.width  = '100%';
+  $('prog-label').textContent = '7 di 7 — Completato! 🎉';
+  $('squad-label').textContent= 'Squadra ' + state.teamNum;
+  spawnConfetti();
+}
+
+/* ══════════════════════════════════════════════════════════
+   CONFETTI
+══════════════════════════════════════════════════════════ */
+function spawnConfetti() {
+  const colors = ['#f0c84a','#52b788','#d4a017','#fff','#e05050','#5ba4ff','#95d5b2'];
+  for (let i = 0; i < 70; i++) {
+    setTimeout(() => {
+      const el = document.createElement('div');
+      el.className = 'confetti-bit';
+      const size = 6 + Math.random() * 9;
+      el.style.cssText = [
+        `left:${Math.random()*100}vw`, `top:0`,
+        `width:${size}px`, `height:${size}px`,
+        `background:${colors[i % colors.length]}`,
+        `border-radius:${Math.random()>.5?'50%':'3px'}`,
+        `animation-duration:${1.6+Math.random()*2.4}s`,
+        `animation-delay:${Math.random()*0.9}s`,
+        `opacity:${0.7+Math.random()*0.3}`,
+      ].join(';');
+      document.body.appendChild(el);
+      setTimeout(() => el.remove(), 4500);
+    }, i * 35);
+  }
+}
+
+/* ══════════════════════════════════════════════════════════
+   RESET
+══════════════════════════════════════════════════════════ */
+function handleReset() {
+  const ok = confirm(
+    '⚠️ SOLO ANIMATORI\n\nVuoi azzerare completamente il gioco?\nTimer, progressi e login verranno cancellati.'
+  );
+  if (!ok) return;
+  clearInterval(timerTick);
+  clearState();
+  showScreen('login');
+  $('game-header').classList.remove('visible');
+  $('inp-team').value = '';
+  $('inp-pin').value  = '';
+}
+
+/* ══════════════════════════════════════════════════════════
+   INIT
+══════════════════════════════════════════════════════════ */
+document.addEventListener('DOMContentLoaded', () => {
+  $('btn-login').addEventListener('click',  handleLogin);
+  $('btn-unlock').addEventListener('click', handleUnlock);
+  $('btn-reset').addEventListener('click',  handleReset);
+
+  $('inp-team').addEventListener('keydown', e => e.key==='Enter' && $('inp-pin').focus());
+  $('inp-pin').addEventListener('keydown',  e => e.key==='Enter' && handleLogin());
+  $('inp-code').addEventListener('keydown', e => e.key==='Enter' && handleUnlock());
+
+  $('inp-team').addEventListener('input', () => { $('inp-team').classList.remove('err'); hideMsg('login-err'); });
+  $('inp-pin').addEventListener('input',  () => { $('inp-pin').classList.remove('err');  hideMsg('login-err'); });
+  $('inp-code').addEventListener('input', () => { hideMsg('code-err'); hideMsg('code-ok'); });
+
+  if (loadState() && state.teamNum) enterGame();
+});
+</script>
+</body>
+</html>
